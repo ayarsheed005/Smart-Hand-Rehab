@@ -1,0 +1,680 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>אב טיפוס – זיהוי תנועות פיצוי</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  body { font-family: Arial, sans-serif; background: #f4f7fb; color: #1e2a3a; margin: 0; padding: 20px; text-align: center; }
+  h1 { margin: 0 0 6px; font-size: 26px; }
+  p.sub { margin: 0 0 16px; color: #5a6b7d; }
+  .stage { position: relative; display: inline-block; max-width: 100%; }
+  video, canvas { width: 640px; max-width: 100%; border-radius: 12px; transform: scaleX(-1); /* מראה */ }
+  canvas { position: absolute; top: 0; left: 0; }
+  #game { transform: none; pointer-events: none; }  /* שכבת המשחק לא הפוכה, כדי שהטקסט ייקרא נכון */
+  #score { margin: 8px auto; width: 640px; max-width: 100%; font-size: 20px; font-weight: bold; color: #12355b; }
+  #gameBtn { background: #c0392b; margin-right: 8px; }
+  #report { display: none; text-align: right; }
+  #report table { width: 100%; border-collapse: collapse; font-size: 17px; margin-bottom: 12px; }
+  #report td { padding: 5px 8px; border-bottom: 1px solid #d5dde6; }
+  #report td:first-child { font-weight: bold; color: #12355b; width: 45%; }
+  .chartBox { position: relative; height: 280px; }
+  #repChart { position: static !important; transform: none !important; width: 100% !important; border-radius: 0; }
+  #saveBtn { margin-top: 12px; }
+  #status { margin: 16px auto; padding: 14px; width: 640px; max-width: 100%; border-radius: 12px;
+            font-size: 24px; font-weight: bold; color: #fff; background: #5a6b7d; box-sizing: border-box; }
+  #status.ok  { background: #2e9e6b; }
+  #status.bad { background: #d64545; }
+  button { font-size: 18px; padding: 10px 24px; border: none; border-radius: 8px; background: #12355b; color: #fff; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  .controls { margin: 10px 0; }
+  .sliders { display: inline-grid; grid-template-columns: auto auto auto; gap: 8px 12px; align-items: center; margin-top: 6px; }
+  .sliders label { text-align: right; }
+  .info { font-size: 14px; color: #5a6b7d; margin-top: 8px; direction: ltr; }
+  .hand { margin: 22px auto 0; width: 640px; max-width: 100%; padding: 14px; border-radius: 12px;
+          background: #fff; border: 2px solid #12355b; box-sizing: border-box; }
+  .hand h2 { margin: 0 0 8px; font-size: 20px; color: #12355b; }
+  #fingerBig { font-size: 30px; font-weight: bold; color: #12355b; margin: 6px 0; }
+  .range { font-size: 18px; margin: 6px 0; }
+  .range b { color: #12355b; }
+  select { font-size: 16px; padding: 4px; }
+  #resetBtn { font-size: 15px; padding: 6px 16px; margin-top: 6px; }
+</style>
+</head>
+<body>
+
+<h1>זיהוי תנועות פיצוי ומדידת זווית האצבע</h1>
+<p class="sub">שבו מול המצלמה כך שהכתפיים והראש נראים, לחצו על "כיול", ואז הראו את כף היד למצלמה</p>
+
+<div class="stage">
+  <video id="video" autoplay playsinline muted></video>
+  <canvas id="canvas"></canvas>
+  <canvas id="game"></canvas>
+</div>
+
+<div id="status">טוען את המודל...</div>
+
+<div class="controls">
+  <button id="calibBtn" disabled>כיול (3 שניות)</button>
+  <button id="gameBtn" disabled>התחל משחק</button>
+</div>
+<div id="score">אחרי הכיול אפשר להתחיל משחק</div>
+<div>
+</div>
+
+<div class="sliders">
+  <label for="thrUp">סף הרמת כתף:</label>
+  <input id="thrUp" type="range" min="0.04" max="0.25" step="0.01" value="0.10">
+  <span id="thrUpVal">0.10</span>
+
+  <label for="thrDown">סף הורדת כתף:</label>
+  <input id="thrDown" type="range" min="0.04" max="0.25" step="0.01" value="0.08">
+  <span id="thrDownVal">0.08</span>
+
+  <label for="thrLean">סף הטיית גוף (מעלות):</label>
+  <input id="thrLean" type="range" min="3" max="20" step="1" value="8">
+  <span id="thrLeanVal">8</span>
+
+  <label for="thrClose">סף סגירת יד (מעלות):</label>
+  <input id="thrClose" type="range" min="80" max="160" step="5" value="120">
+  <span id="thrCloseVal">120</span>
+</div>
+
+<div class="info" id="info"></div>
+
+<div class="hand">
+  <h2>זווית האצבע</h2>
+  <label for="finger">אצבע נמדדת: </label>
+  <select id="finger">
+    <option value="0">אגודל</option>
+    <option value="1" selected>אצבע מורה</option>
+    <option value="2">אצבע אמצעית</option>
+    <option value="3">קמיצה</option>
+    <option value="4">זרת</option>
+  </select>
+  <div id="fingerBig">הראו את היד למצלמה</div>
+  <div class="range">
+    מינימום <b id="minV">–</b>° &nbsp;|&nbsp; מקסימום <b id="maxV">–</b>° &nbsp;|&nbsp; טווח תנועה <b id="romV">–</b>°
+  </div>
+  <button id="resetBtn">איפוס טווח</button>
+</div>
+
+<div class="hand" id="report">
+  <h2>דוח סיום למטפל</h2>
+  <table id="repTable"></table>
+  <div class="chartBox"><canvas id="repChart"></canvas></div>
+  <button id="saveBtn">שמירת התוצאות לקובץ (CSV)</button>
+</div>
+
+<script type="module">
+// =====================================================================
+// 1) טעינת MediaPipe Pose (מודל מוכן שמזהה 33 נקודות בגוף)
+// =====================================================================
+import { PoseLandmarker, HandLandmarker, FilesetResolver, DrawingUtils }
+  from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+
+const video    = document.getElementById("video");
+const canvas   = document.getElementById("canvas");
+const ctx      = canvas.getContext("2d");
+const statusEl = document.getElementById("status");
+const calibBtn = document.getElementById("calibBtn");
+const infoEl   = document.getElementById("info");
+
+// מספרי הנקודות של MediaPipe Pose
+const NOSE = 0, L_SHOULDER = 11, R_SHOULDER = 12;
+
+// הגדרות
+const CALIB_MS = 3000;       // משך הכיול
+const FRAMES_NEEDED = 5;     // כמה פריימים ברצף צריך כדי להתריע
+const MIN_VISIBILITY = 0.5;  // מתחת לזה הנקודה לא אמינה
+const WINDOW = 5;            // ממוצע נע של 5 פריימים (כמו ב-Cóias et al., 2022)
+
+// ספים (אפשר לשנות במחוונים)
+const thr = { up: 0.10, down: 0.08, lean: 8 };
+function bindSlider(id, key, digits) {
+  const input = document.getElementById(id);
+  const out = document.getElementById(id + "Val");
+  input.oninput = () => { thr[key] = parseFloat(input.value); out.textContent = thr[key].toFixed(digits); };
+}
+bindSlider("thrUp", "up", 2);
+bindSlider("thrDown", "down", 2);
+bindSlider("thrLean", "lean", 0);
+
+// ההודעות לכל מצב
+const MESSAGES = {
+  ok:    "נכון",
+  raise: "נא להוריד את הכתף",
+  drop:  "נא להרים את הכתף",
+  lean:  "נא ליישר את הגוף"
+};
+
+let landmarker, handLandmarker, drawer;
+
+// ---------------------------------------------------------------------
+// זווית האצבע (MediaPipe Hands, 21 נקודות בכף היד)
+// לכל אצבע 3 נקודות; הזווית נמדדת במפרק האמצעי. 180° = אצבע ישרה.
+// ---------------------------------------------------------------------
+const FINGERS = [
+  { name: "אגודל",       pts: [2, 3, 4] },
+  { name: "אצבע מורה",   pts: [5, 6, 7] },
+  { name: "אצבע אמצעית", pts: [9, 10, 11] },
+  { name: "קמיצה",       pts: [13, 14, 15] },
+  { name: "זרת",         pts: [17, 18, 19] }
+];
+const fingerSel = document.getElementById("finger");
+const fingerBig = document.getElementById("fingerBig");
+let fingerHist = [], minA = Infinity, maxA = -Infinity;
+let hand = null;   // מצב היד בפריים הנוכחי: מיקום מרכז כף היד על המסך, וממוצע זוויות האצבעות
+
+function angle3(a, b, c) {
+  const v1 = { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z };
+  const v2 = { x: c.x - b.x, y: c.y - b.y, z: c.z - b.z };
+  const len = Math.hypot(v1.x, v1.y, v1.z) * Math.hypot(v2.x, v2.y, v2.z);
+  if (len === 0) return null;
+  const cos = Math.min(1, Math.max(-1, (v1.x * v2.x + v1.y * v2.y + v1.z * v2.z) / len));
+  return Math.acos(cos) * 180 / Math.PI;
+}
+function resetRange() {
+  minA = Infinity; maxA = -Infinity; fingerHist = [];
+  for (const id of ["minV", "maxV", "romV"]) document.getElementById(id).textContent = "–";
+}
+document.getElementById("resetBtn").onclick = resetRange;
+fingerSel.onchange = resetRange;
+
+function handleHand(handResult) {
+  const lm = handResult.landmarks && handResult.landmarks[0];
+  const world = handResult.worldLandmarks && handResult.worldLandmarks[0]; // תלת-ממד, מדויק יותר לזוויות
+  if (!lm || !world) { fingerBig.textContent = "לא רואים יד במצלמה"; hand = null; return; }
+
+  // ממוצע הזוויות של 4 האצבעות (בלי האגודל): גדול = יד פתוחה, קטן = יד סגורה
+  let sum = 0, cnt = 0;
+  for (let i = 1; i <= 4; i++) {
+    const [p, q, r] = FINGERS[i].pts;
+    const a = angle3(world[p], world[q], world[r]);
+    if (a !== null) { sum += a; cnt++; }
+  }
+  // מרכז כף היד: ממוצע של שורש היד ובסיסי האצבעות.
+  // הווידאו מוצג הפוך (מראה), לכן הופכים את x כדי שיתאים למה שהמשתמש רואה
+  const palm = [0, 5, 9, 13, 17];
+  const px = palm.reduce((s, i) => s + lm[i].x, 0) / palm.length;
+  const py = palm.reduce((s, i) => s + lm[i].y, 0) / palm.length;
+  hand = cnt ? { x: (1 - px) * canvas.width, y: py * canvas.height, avg: sum / cnt } : null;
+
+  const f = FINGERS[parseInt(fingerSel.value)];
+  const [a, b, c] = f.pts;
+  const raw = angle3(world[a], world[b], world[c]);
+  if (raw !== null) {
+    fingerHist.push(raw);
+    if (fingerHist.length > WINDOW) fingerHist.shift();
+    const deg = fingerHist.reduce((s, v) => s + v, 0) / fingerHist.length;
+    fingerBig.textContent = `${f.name}: ${Math.round(deg)}°`;
+    minA = Math.min(minA, deg); maxA = Math.max(maxA, deg);
+    document.getElementById("minV").textContent = Math.round(minA);
+    document.getElementById("maxV").textContent = Math.round(maxA);
+    document.getElementById("romV").textContent = Math.round(maxA - minA);
+  }
+
+  drawer.drawConnectors(lm, HandLandmarker.HAND_CONNECTIONS, { color: "#5a9bd8", lineWidth: 3 });
+  drawer.drawLandmarks(lm, { color: "#5a9bd8", radius: 3 });
+  drawer.drawConnectors(lm, [{ start: a, end: b }, { start: b, end: c }], { color: "#f5a623", lineWidth: 6 });
+  drawer.drawLandmarks([lm[b]], { color: "#d64545", radius: 8 });
+}
+let state = "loading";       // loading → ready → calibrating → tracking
+let calibStart = 0, calibSamples = [];
+let baseline = null;         // המצב במנוחה, נשמר בכיול
+let history = [];            // הפריימים האחרונים, לממוצע נע
+let candidate = "ok", candidateFrames = 0, shown = "ok";
+
+async function init() {
+  const vision = await FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  landmarker = await PoseLandmarker.createFromOptions(vision, {
+    baseOptions: {
+      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+      delegate: "GPU"
+    },
+    runningMode: "VIDEO",
+    numPoses: 1
+  });
+  handLandmarker = await HandLandmarker.createFromOptions(vision, {
+    baseOptions: {
+      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",
+      delegate: "GPU"
+    },
+    runningMode: "VIDEO",
+    numHands: 1
+  });
+  drawer = new DrawingUtils(ctx);
+
+  // =====================================================================
+  // 2) הפעלת המצלמה
+  // =====================================================================
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480 } });
+  video.srcObject = stream;
+  await new Promise(r => video.onloadeddata = r);
+  canvas.width = video.videoWidth;
+  canvas.height = video.videoHeight;
+  gameCanvas.width = canvas.width;
+  gameCanvas.height = canvas.height;
+
+  state = "ready";
+  calibBtn.disabled = false;
+  setStatus("לחצו על כיול ושבו רגוע", "");
+  requestAnimationFrame(loop);
+}
+
+// =====================================================================
+// 3) מדידות מכל פריים.
+//    נקודת הייחוס היא האף (האוזניים יכולות להיות מוסתרות, למשל בחיג'אב),
+//    כך שהטיית ראש הצידה לא נחשבת כתנועה של הכתף.
+//    הכול מחולק ברוחב הכתפיים, כדי לנטרל גודל גוף ומרחק מהמצלמה.
+// =====================================================================
+function measure(lm) {
+  const need = [NOSE, L_SHOULDER, R_SHOULDER];
+  if (need.some(i => (lm[i].visibility ?? 1) < MIN_VISIBILITY)) return null;
+
+  const W = canvas.width, H = canvas.height;
+  const px = p => ({ x: p.x * W, y: p.y * H });
+  const ls = px(lm[L_SHOULDER]), rs = px(lm[R_SHOULDER]);
+  const headY = lm[NOSE].y * H;
+
+  const width = Math.hypot(ls.x - rs.x, ls.y - rs.y);
+  if (width < 1) return null;
+
+  return {
+    // המרחק האנכי בין כל כתף למרכז הראש (קטן כשמרימים כתף, גדל כשמורידים)
+    headL: (ls.y - headY) / width,
+    headR: (rs.y - headY) / width,
+    // זווית הקו בין הכתפיים, במעלות
+    angle: Math.atan2(ls.y - rs.y, ls.x - rs.x) * 180 / Math.PI
+  };
+}
+
+// ממוצע של הפריימים האחרונים
+function smoothed(raw) {
+  history.push(raw);
+  if (history.length > WINDOW) history.shift();
+  const out = {};
+  for (const k in raw) out[k] = history.reduce((s, v) => s + v[k], 0) / history.length;
+  return out;
+}
+
+// =====================================================================
+// 4) החלטה: מה המצב בפריים הזה?
+//    הרמה:  כתף אחת (או שתיהן) מתקרבת לראש, והשנייה לא מתרחקת.
+//    הורדה: כתף אחת מתרחקת מהראש, והשנייה לא זזה.
+//    הטיה:  הקו בין הכתפיים נוטה, וזה לא מוסבר בהרמה או בהורדה של כתף אחת
+//           (למשל כתף אחת למעלה והשנייה למטה, או כל הגוף נוטה יחד).
+// =====================================================================
+function classify(m) {
+  const riseL = baseline.headL - m.headL;    // חיובי = הכתף התקרבה לראש
+  const riseR = baseline.headR - m.headR;
+  const hi = Math.max(riseL, riseR), lo = Math.min(riseL, riseR);
+  const tilt = Math.abs(m.angle - baseline.angle);
+
+  let result = "ok";
+  if (hi > thr.up && lo > -thr.up / 2)
+    result = "raise";
+  else if (-lo > thr.down && hi < thr.down / 2 && hi - lo > thr.down)
+    result = "drop";
+  else if (tilt > thr.lean)
+    result = "lean";
+
+  infoEl.textContent =
+    `rise L=${riseL.toFixed(3)} R=${riseR.toFixed(3)}  |  tilt=${tilt.toFixed(1)}°  |  ` +
+    `up=${thr.up.toFixed(2)} down=${thr.down.toFixed(2)} lean=${thr.lean}°`;
+  return result;
+}
+
+// =====================================================================
+// 5) הלולאה: בכל פריים מזהים את הגוף, מציירים ובודקים
+// =====================================================================
+function loop() {
+  const now = performance.now();
+  const result = landmarker.detectForVideo(video, now);
+  const handResult = handLandmarker.detectForVideo(video, now);
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  handleHand(handResult);
+
+  const lm = result.landmarks && result.landmarks[0];
+  updateGame(now);
+  drawGame();
+  if (!lm) {
+    setStatus("לא רואים אותך במצלמה", "");
+    requestAnimationFrame(loop);
+    return;
+  }
+
+  const raw = measure(lm);
+  const m = raw ? smoothed(raw) : null;
+  let color = "#5a9bd8"; // כחול לפני כיול
+
+  if (state === "ready") setStatus("לחצו על כיול ושבו רגוע", "");
+  else if (state === "calibrating") {
+    if (m) calibSamples.push(m);
+    const left = Math.ceil((CALIB_MS - (now - calibStart)) / 1000);
+    setStatus(`כיול... שבו רגוע (${Math.max(left, 0)})`, "");
+    if (now - calibStart >= CALIB_MS) finishCalibration();
+  }
+  else if (state === "tracking" && m) {
+    const c = classify(m);
+    candidateFrames = (c === candidate) ? candidateFrames + 1 : 1;
+    candidate = c;
+
+    // "נכון" מוצג מיד; טעות מוצגת רק אחרי כמה פריימים ברצף (מונע הבהובים)
+    if (c === "ok") shown = "ok";
+    else if (candidateFrames >= FRAMES_NEEDED) shown = c;
+
+    color = shown === "ok" ? "#2e9e6b" : "#d64545";
+    setStatus(MESSAGES[shown], shown === "ok" ? "ok" : "bad");
+  }
+
+  drawer.drawConnectors(lm, PoseLandmarker.POSE_CONNECTIONS, { color, lineWidth: 4 });
+  drawer.drawLandmarks(lm, { color, radius: 4 });
+
+  requestAnimationFrame(loop);
+}
+
+// =====================================================================
+// 6) כיול אישי: שומרים את המצב במנוחה של המשתמש (ממוצע של 3 שניות)
+// =====================================================================
+calibBtn.onclick = () => {
+  state = "calibrating";
+  calibStart = performance.now();
+  calibSamples = [];
+  history = [];
+  candidate = "ok"; candidateFrames = 0; shown = "ok";
+  calibBtn.disabled = true;
+};
+
+function finishCalibration() {
+  calibBtn.disabled = false;
+  if (calibSamples.length < 10) {
+    state = "ready";
+    setStatus("הכיול נכשל: ודאו שהראש והכתפיים נראים, ונסו שוב", "");
+    return;
+  }
+  const avg = k => calibSamples.reduce((s, v) => s + v[k], 0) / calibSamples.length;
+  baseline = { headL: avg("headL"), headR: avg("headR"), angle: avg("angle") };
+  state = "tracking";
+  gameBtn.disabled = false;
+}
+
+// =====================================================================
+// 7) משחק תפיסת תפוח
+//    תפוח מופיע במקום אקראי. המשתמש מביא את כף היד לתפוח וסוגר את היד.
+//    אם יש תנועת פיצוי (הרמת כתף, הורדת כתף או הטיית גוף),
+//    המשחק נעצר, הזמן לא רץ, ותפיסה לא נספרת.
+// =====================================================================
+const gameCanvas = document.getElementById("game");
+const gctx = gameCanvas.getContext("2d");
+const gameBtn = document.getElementById("gameBtn");
+const scoreEl = document.getElementById("score");
+
+// ---------------------------------------------------------------------
+// קושי מסתגל (Staircase): 5 רמות. ככל שהרמה גבוהה יותר,
+// יש פחות זמן לכל תפוח והתפוח קטן יותר.
+// כל 5 תפוחים בודקים את אחוז ההצלחה בבלוק:
+//   מעל 80%  → עולים רמה,   מתחת ל-70% → יורדים רמה,   אחרת → נשארים.
+// ---------------------------------------------------------------------
+const LEVELS = [
+  null,                              // אין רמה 0
+  { time: 8000, radius: 55 },        // רמה 1: הכי קל
+  { time: 7000, radius: 50 },
+  { time: 6000, radius: 45 },        // רמה 3: רמת ההתחלה
+  { time: 5000, radius: 40 },
+  { time: 4000, radius: 35 }         // רמה 5: הכי קשה
+];
+const START_LEVEL = 3, BLOCK = 5, UP = 0.8, DOWN = 0.7;
+
+const game = {
+  running: false, paused: false,
+  total: 20,          // כמה תפוחים בסבב (4 בלוקים של 5)
+  level: START_LEVEL,
+  appleTime: LEVELS[START_LEVEL].time,     // זמן לכל תפוח במילישניות
+  radius: LEVELS[START_LEVEL].radius,      // גודל התפוח בפיקסלים
+  blockCaught: 0, blockCount: 0,
+  log: [],            // שורה לכל תפוח, בשביל הדוח
+  appleMin: Infinity, // הזווית הכי קטנה (היד הכי סגורה) בזמן התפוח הנוכחי
+  handMin: Infinity, handMax: -Infinity,   // טווח פתיחה וסגירה של היד בכל הסבב
+  closeThr: 120,      // מתחת לזה היד נחשבת סגורה
+  openThr: 150,       // מעל זה היד נחשבת פתוחה
+  apple: null, appleLeft: 0, lastNow: 0,
+  caught: 0, missed: 0, compensations: 0,
+  needOpen: true      // אחרי תפיסה צריך לפתוח את היד לפני התפיסה הבאה
+};
+
+const closeInput = document.getElementById("thrClose");
+closeInput.oninput = () => {
+  game.closeThr = parseFloat(closeInput.value);
+  document.getElementById("thrCloseVal").textContent = game.closeThr;
+};
+
+function setLevel(l) {
+  game.level = Math.min(5, Math.max(1, l));
+  game.appleTime = LEVELS[game.level].time;
+  game.radius = LEVELS[game.level].radius;
+}
+
+// נקרא אחרי כל תפוח: רושם אותו בדוח, ובסוף כל בלוק מעדכן את הרמה
+function recordApple(caught) {
+  game.log.push({
+    n: game.log.length + 1,
+    level: game.level,
+    caught,
+    seconds: caught ? (game.appleTime - game.appleLeft) / 1000 : null,
+    minAngle: isFinite(game.appleMin) ? Math.round(game.appleMin) : null
+  });
+  game.blockCount++;
+  if (caught) game.blockCaught++;
+  if (game.blockCount === BLOCK) {
+    const rate = game.blockCaught / BLOCK;
+    if (rate > UP) setLevel(game.level + 1);
+    else if (rate < DOWN) setLevel(game.level - 1);
+    game.blockCount = 0; game.blockCaught = 0;
+  }
+}
+
+gameBtn.onclick = () => {
+  Object.assign(game, { running: true, paused: false, caught: 0, missed: 0, compensations: 0, needOpen: true,
+                        blockCaught: 0, blockCount: 0, log: [], handMin: Infinity, handMax: -Infinity });
+  setLevel(START_LEVEL);
+  document.getElementById("report").style.display = "none";
+  gameBtn.textContent = "התחל מחדש";
+  newApple();
+};
+
+function newApple() {
+  const W = gameCanvas.width, H = gameCanvas.height;
+  game.apple = {
+    x: W * (0.15 + Math.random() * 0.7),
+    y: H * (0.15 + Math.random() * 0.45)
+  };
+  game.appleLeft = game.appleTime;
+  game.appleMin = Infinity;
+}
+
+function nextApple() {
+  if (game.caught + game.missed >= game.total) endGame();
+  else newApple();
+}
+
+function updateGame(now) {
+  const dt = game.lastNow ? now - game.lastNow : 0;
+  game.lastNow = now;
+  if (!game.running) return;
+
+  // עצירה בזמן פיצוי; כל פעם שמתחיל פיצוי חדש נספרת תנועת פיצוי אחת
+  const bad = state === "tracking" && shown !== "ok";
+  if (bad && !game.paused) game.compensations++;
+  game.paused = bad;
+  if (game.paused) return;
+
+  if (hand) {
+    game.appleMin = Math.min(game.appleMin, hand.avg);
+    game.handMin = Math.min(game.handMin, hand.avg);
+    game.handMax = Math.max(game.handMax, hand.avg);
+    if (hand.avg > game.openThr) game.needOpen = false;
+    const d = Math.hypot(hand.x - game.apple.x, hand.y - game.apple.y);
+    if (!game.needOpen && hand.avg < game.closeThr && d < game.radius * 1.6) {
+      game.caught++;
+      game.needOpen = true;
+      recordApple(true);
+      nextApple();
+      return;
+    }
+  }
+  game.appleLeft -= dt;
+  if (game.appleLeft <= 0) { game.missed++; recordApple(false); nextApple(); }
+
+  scoreEl.textContent =
+    `רמה: ${game.level}  |  נתפסו: ${game.caught}  |  פוספסו: ${game.missed}  |  נשארו: ${game.total - game.caught - game.missed}  |  תנועות פיצוי: ${game.compensations}`;
+}
+
+function endGame() {
+  game.running = false;
+  game.apple = null;
+  const pct = Math.round(100 * game.caught / game.total);
+  scoreEl.textContent =
+    `סיום! נתפסו ${game.caught} מתוך ${game.total} (${pct}%)  |  תנועות פיצוי: ${game.compensations}`;
+  showReport();
+}
+
+// =====================================================================
+// 8) דוח סיום למטפל: טבלת סיכום, גרף ושמירה לקובץ
+// =====================================================================
+let chart = null;
+
+function summary() {
+  const times = game.log.filter(r => r.caught).map(r => r.seconds);
+  const avgTime = times.length ? times.reduce((s, v) => s + v, 0) / times.length : null;
+  return {
+    date: new Date().toLocaleString("he-IL"),
+    caught: game.caught, total: game.total,
+    pct: Math.round(100 * game.caught / game.total),
+    compensations: game.compensations,
+    startLevel: game.log.length ? game.log[0].level : START_LEVEL,
+    endLevel: game.level,
+    avgTime: avgTime === null ? "–" : avgTime.toFixed(1),
+    handMin: isFinite(game.handMin) ? Math.round(game.handMin) : "–",
+    handMax: isFinite(game.handMax) ? Math.round(game.handMax) : "–"
+  };
+}
+
+function showReport() {
+  const s = summary();
+  const rows = [
+    ["תאריך", s.date],
+    ["תפוחים שנתפסו", `${s.caught} מתוך ${s.total} (${s.pct}%)`],
+    ["תנועות פיצוי", s.compensations],
+    ["רמת קושי", `התחלה ${s.startLevel}, סיום ${s.endLevel}`],
+    ["זמן תפיסה ממוצע", `${s.avgTime} שניות`],
+    ["טווח זווית האצבעות (ממוצע 4 אצבעות)", `${s.handMin}° עד ${s.handMax}°`]
+  ];
+  document.getElementById("repTable").innerHTML =
+    rows.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+  document.getElementById("report").style.display = "block";
+
+  // גרף: עמודות = זמן תפיסה לכל תפוח (אדום = פוספס), קו = רמת הקושי
+  if (chart) chart.destroy();
+  const labels = game.log.map(r => r.n);
+  chart = new Chart(document.getElementById("repChart"), {
+    data: {
+      labels,
+      datasets: [
+        { type: "bar", label: "זמן תפיסה (שניות)", yAxisID: "y",
+          data: game.log.map(r => r.caught ? r.seconds : LEVELS[r.level].time / 1000),
+          backgroundColor: game.log.map(r => r.caught ? "#2e9e6b" : "#e57373") },
+        { type: "line", label: "רמת קושי", yAxisID: "y2", stepped: true,
+          data: game.log.map(r => r.level), borderColor: "#12355b", borderWidth: 3, pointRadius: 0 }
+      ]
+    },
+    options: {
+      maintainAspectRatio: false,
+      plugins: { legend: { rtl: true } },
+      scales: {
+        x:  { title: { display: true, text: "מספר תפוח" } },
+        y:  { beginAtZero: true, title: { display: true, text: "שניות" } },
+        y2: { position: "right", min: 0, max: 6, ticks: { stepSize: 1 }, grid: { drawOnChartArea: false },
+              title: { display: true, text: "רמה" } }
+      }
+    }
+  });
+  document.getElementById("report").scrollIntoView({ behavior: "smooth" });
+}
+
+// שמירה לקובץ CSV שנפתח באקסל (ה-BOM בהתחלה שומר על העברית)
+document.getElementById("saveBtn").onclick = () => {
+  const s = summary();
+  const lines = [
+    "סיכום",
+    `תאריך,${s.date}`,
+    `נתפסו,${s.caught}`, `סה"כ תפוחים,${s.total}`, `אחוז הצלחה,${s.pct}`,
+    `תנועות פיצוי,${s.compensations}`, `רמת התחלה,${s.startLevel}`, `רמת סיום,${s.endLevel}`,
+    `זמן תפיסה ממוצע (שניות),${s.avgTime}`, `זווית מינימלית,${s.handMin}`, `זווית מקסימלית,${s.handMax}`,
+    "",
+    "תפוח,רמה,נתפס,זמן (שניות),זווית מינימלית"
+  ];
+  for (const r of game.log)
+    lines.push([r.n, r.level, r.caught ? "כן" : "לא", r.seconds ?? "", r.minAngle ?? ""].join(","));
+  const blob = new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "session_" + new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-") + ".csv";
+  a.click();
+};
+
+function drawGame() {
+  const g = gctx, W = gameCanvas.width, H = gameCanvas.height;
+  g.clearRect(0, 0, W, H);
+  if (!game.running) return;
+
+  // התפוח, עם טבעת שמראה כמה זמן נשאר
+  const a = game.apple, r = game.radius;
+  g.fillStyle = "#e53935";
+  g.beginPath(); g.arc(a.x, a.y, r, 0, Math.PI * 2); g.fill();
+  g.fillStyle = "#43a047";
+  g.beginPath(); g.ellipse(a.x + 10, a.y - r - 4, 12, 6, -0.5, 0, Math.PI * 2); g.fill();
+  g.strokeStyle = "#fff"; g.lineWidth = 5;
+  g.beginPath();
+  g.arc(a.x, a.y, r + 9, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(game.appleLeft, 0) / game.appleTime);
+  g.stroke();
+
+  // סמן היד: ירוק = פתוחה, כתום = סגורה, אפור = באמצע
+  if (hand) {
+    g.fillStyle = hand.avg > game.openThr ? "#2e9e6b" : hand.avg < game.closeThr ? "#f5a623" : "#9aa5b1";
+    g.beginPath(); g.arc(hand.x, hand.y, 16, 0, Math.PI * 2); g.fill();
+    g.strokeStyle = "#fff"; g.lineWidth = 3; g.stroke();
+  }
+
+  // מסך עצירה בזמן פיצוי
+  if (game.paused) {
+    g.fillStyle = "rgba(214, 69, 69, 0.55)";
+    g.fillRect(0, 0, W, H);
+    g.fillStyle = "#fff";
+    g.font = "bold 34px Arial";
+    g.textAlign = "center";
+    g.direction = "rtl";
+    g.fillText("המשחק נעצר", W / 2, H / 2 - 20);
+    g.fillText(MESSAGES[shown], W / 2, H / 2 + 25);
+  }
+}
+
+function setStatus(text, cls) {
+  statusEl.textContent = text;
+  statusEl.className = cls;
+}
+
+init().catch(err => {
+  console.error(err);
+  const why = {
+    NotReadableError: "המצלמה תפוסה: סגרו דף אחר או תוכנה שמשתמשת במצלמה",
+    NotAllowedError:  "אין אישור למצלמה: אשרו אותה בשורת הכתובת",
+    NotFoundError:    "לא נמצאה מצלמה במחשב"
+  }[err.name] || ("שגיאה: " + (err.message || err));
+  setStatus(why, "bad");
+});
+</script>
+</body>
+</html>
